@@ -2,8 +2,8 @@ import json
 import os
 import re
 from pathlib import Path
-import urllib.error
 import urllib.request
+from curl_cffi import requests as cffi_requests
 
 STATE_FILE = Path("state.json")
 CSESSIONS_URL = "https://api3.pvrcinemas.com/api/v1/booking/content/csessions"
@@ -32,21 +32,21 @@ def post_csessions(payload: dict) -> tuple[int, dict | list | None, str]:
         "flow": "PVRINOX",
         "Origin": "https://www.pvrcinemas.com",
         "Referer": "https://www.pvrcinemas.com/",
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/131.0.0.0 Safari/537.36"
-        ),
     }
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(CSESSIONS_URL, data=body, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return resp.status, json.loads(raw), raw
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace")[:300]
-        return exc.code, None, err_body
+    resp = cffi_requests.post(
+        CSESSIONS_URL,
+        json=payload,
+        headers=headers,
+        impersonate="chrome",
+        timeout=20,
+    )
+    raw = resp.text
+    if resp.status_code == 200:
+        try:
+            return 200, resp.json(), raw
+        except ValueError:
+            return 200, None, raw[:300]
+    return resp.status_code, None, raw[:300]
 
 
 def extract_slots(data: dict | list, date_str: str) -> list[str]:
@@ -63,7 +63,6 @@ def extract_slots(data: dict | list, date_str: str) -> list[str]:
         cur_movie = movie_ctx
         cur_exp = exp_ctx
 
-        # Check nested movie object (common in PVR responses: movieRe)
         movie_obj = node.get("movieRe") if isinstance(node.get("movieRe"), dict) else None
         for source in (movie_obj, node):
             if not isinstance(source, dict):
